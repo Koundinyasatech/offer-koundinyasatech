@@ -1,17 +1,15 @@
 const express = require("express");
 const mongoose = require("mongoose");
 const cors = require("cors");
-const multer = require("multer");
-const fs = require("fs");
 const jwt = require("jsonwebtoken");
 const crypto = require("crypto");
 require("dotenv").config();
 
 const EmployeeData = require("./models/EmployeeData");
 const Users = require("./models/Users");
-const EmployeeFiles = require("./models/EmployeeFiles");
-const path = require("path");
 const Designation = require("./models/Designation");
+const fileRoutes = require("./routes/fileRoutes");
+const r2Storage = require("./services/r2Storage");
 
 const app = express();
 
@@ -56,12 +54,10 @@ mongoose
     console.log(err);
   });
 
-/* ── File storage ── */
-const storage = multer.diskStorage({
-  destination: function (req, file, cb) { cb(null, "uploads/"); },
-  filename: function (req, file, cb) { cb(null, Date.now() + "-" + file.originalname); },
-});
-const upload = multer({ storage });
+/* ── File storage: files live in Cloudflare R2, MongoDB keeps only the metadata ── */
+if (!r2Storage.isConfigured()) {
+  console.warn("ℹ️  R2 is not configured (R2_* vars in .env) — new uploads are stored inside MongoDB (counts against the 512 MB limit)");
+}
 
 /* ── Code generator ── */
 const generateCode = () => {
@@ -157,6 +153,10 @@ app.use("/api", (req, res, next) => {
   if (req.path === "/auth/login") return next();
   return authenticate(req, res, next);
 });
+
+/* File routes (/employees/GetFiles, /files/*, /viewpdf/*).
+   Mounted before the /employees/:id route on purpose, so "GetFiles" is never read as an id. */
+app.use("/api", fileRoutes({ requireAdmin }));
 
 /* ═══════════════════════════════════════════════════════════
    HEALTH CHECK
@@ -289,9 +289,9 @@ app.get("/api/users", requireAdmin, async (req, res) => {
 app.get("/api/employees", requireAdmin, async (req, res) => {
   try {
     console.log("📋 Employees API Called");
-    const data = await EmployeeData.find({
-      Employeeid: { $exists: true, $ne: null, $ne: "" },
-    });
+    const data = await EmployeeData.find({ Employeeid: { $exists: true, $ne: null } })
+      .select("Employeeid Employeename Designation code Mobileno Email Branch DOJ DOE IsActive")
+      .lean();
 
     const mapped = data.map((emp) => ({
       empId: emp.Employeeid,
@@ -370,36 +370,13 @@ app.post("/api/employees/ctc", requireAdmin, async (req, res) => {
     const rows = await EmployeeData.find(
       { Employeeid: { $exists: true, $ne: null } },
       { Employeeid: 1, CTC: 1 }
-    );
+    ).lean();
     const ctc = {};
     rows.forEach((r) => { ctc[r.Employeeid] = r.CTC ?? null; });
 
     res.json({ ctc });
   } catch (err) {
     console.log("❌ CTC unlock error:", err);
-    res.status(500).json({ message: err.message });
-  }
-});
-
-/* ── Get files by employee — MUST be before /:id ── */
-app.get("/api/employees/GetFiles", async (req, res) => {
-  try {
-    const { Empid } = req.query;
-    if (!Empid) return res.status(400).json({ message: "Empid is required" });
-
-    const data = await EmployeeFiles.find({ Empid });
-
-    const mapped = data.map((emp) => ({
-      Id: emp.Id,
-      Empid: emp.Empid,
-      ActualfileName: emp.ActualfileName,
-      FileName: emp.FileName,
-      CreatedDatetime: emp.CreatedDatetime,
-      Islatest: emp.Islatest,
-    }));
-
-    res.json(mapped);
-  } catch (err) {
     res.status(500).json({ message: err.message });
   }
 });
@@ -524,7 +501,9 @@ app.get("/api/employees/:id", async (req, res) => {
       return res.status(403).json({ message: "Access denied" });
     }
 
-    const emp = await EmployeeData.findOne({ Employeeid: Number(req.params.id) });
+    const emp = await EmployeeData.findOne({ Employeeid: Number(req.params.id) })
+      .select("Employeeid Employeename Designation DOJ DOE code Mobileno Email Branch IsActive")
+      .lean();
     if (!emp) return res.status(404).json({ message: "Employee not found" });
 
     res.json({
@@ -540,162 +519,6 @@ app.get("/api/employees/:id", async (req, res) => {
       status: emp.IsActive ? "Active" : "Inactive",
     });
   } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
-});
-
-/* ═══════════════════════════════════════════════════════════
-   FILES
-═══════════════════════════════════════════════════════════ */
-
-app.post("/api/files/upload", requireAdmin, upload.single("file"), async (req, res) => {
-  console.log("Upload file API called.");
-  const generatedfilename =
-    Date.now() + "_" + Math.round(Math.random() * 1000000) + path.extname(req.file.originalname);
-
-  try {
-    const pdfPath = req.file.path;
-    const pdfBytes = fs.readFileSync(pdfPath);
-
-    // ✅ Mark all previous files as not latest
-    await EmployeeFiles.updateMany(
-      { Empid: req.body.employeeId },
-      { $set: { Islatest: false } }
-    );
-
-    // ✅ Always insert new record — never replace
-    const employeeFile = new EmployeeFiles({
-      Empid: req.body.employeeId,
-      ActualfileName: req.file.originalname,
-      FileName: generatedfilename,
-      filepath: req.file.path,
-      ContentType: req.file.mimetype,
-      Data: pdfBytes,
-      CreatedUserId: req.auth.userId,
-      CreatedDatetime: new Date(),
-      Islatest: true,
-    });
-
-    await employeeFile.save();
-
-    fs.unlinkSync(pdfPath);
-
-    res.status(200).json({ message: "File uploaded successfully" });
-  } catch (err) {
-    console.log(err);
-    res.status(500).json({ message: err.message });
-  }
-});
-
-app.get("/api/viewpdf/list/:id", async (req, res) => {
-  try {
-    const files = await EmployeeFiles.find(
-      { Empid: req.params.id },
-      { Data: 0 }
-    ).sort({ CreatedDatetime: -1 });
-
-    if (!files.length) return res.status(404).json({ message: "No files found" });
-
-    const mapped = files.map(f => ({
-      id: f._id,
-      ActualfileName: f.ActualfileName,
-      FileName: f.FileName,
-      ContentType: f.ContentType,
-      CreatedDatetime: f.CreatedDatetime,
-      Islatest: f.Islatest,
-    }));
-
-    res.json(mapped);
-  } catch (err) {
-    console.log(err);
-    res.status(500).json({ message: err.message });
-  }
-});
-
-app.get("/api/viewpdf/:id", async (req, res) => {
-  try {
-    let file;
-
-    const isMongoId = req.params.id.match(/^[a-f\d]{24}$/i);
-
-    if (isMongoId) {
-      file = await EmployeeFiles.findById(req.params.id);
-    } else {
-      file = await EmployeeFiles.findOne(
-        { Empid: req.params.id, Islatest: true }
-      );
-    }
-
-    if (!file) return res.status(404).json({ message: "File not found" });
-
-    res.setHeader("Content-Type", file.ContentType || "application/pdf");
-    res.setHeader("Content-Disposition", `inline; filename="${file.ActualfileName || file.FileName || "document.pdf"}"`);
-
-    const data = file.Data?.buffer
-      ? Buffer.from(file.Data.buffer)
-      : file.Data;
-
-    res.send(data);
-  } catch (err) {
-    console.log(err);
-    res.status(500).json({ message: err.message });
-  }
-});
-
-app.get("/api/files/download/:id", async (req, res) => {
-  try {
-    let file;
-
-    const isMongoId = req.params.id.match(/^[a-f\d]{24}$/i);
-
-    if (isMongoId) {
-      file = await EmployeeFiles.findById(req.params.id);
-    } else {
-      file = await EmployeeFiles.findOne(
-        { Empid: req.params.id, Islatest: true }
-      );
-    }
-
-    if (!file) return res.status(404).json({ message: "File not found" });
-
-    res.set({
-      "Content-Type": file.ContentType,
-      "Content-Disposition": `attachment; filename="${file.ActualfileName || file.FileName}"`,
-    });
-
-    const data = file.Data?.buffer
-      ? Buffer.from(file.Data.buffer)
-      : file.Data;
-
-    res.end(data);
-  } catch (err) {
-    console.log(err);
-    res.status(500).json({ message: err.message });
-  }
-});
-
-app.delete("/api/files/delete/:id", requireAdmin, async (req, res) => {
-  try {
-    const isMongoId = req.params.id.match(/^[a-f\d]{24}$/i);
-    if (!isMongoId) return res.status(400).json({ message: "Invalid file ID" });
-
-    const deleted = await EmployeeFiles.findByIdAndDelete(req.params.id);
-    if (!deleted) return res.status(404).json({ message: "File not found" });
-
-    if (deleted.Islatest) {
-      const next = await EmployeeFiles.findOne(
-        { Empid: deleted.Empid },
-        null,
-        { sort: { CreatedDatetime: -1 } }
-      );
-      if (next) {
-        await EmployeeFiles.findByIdAndUpdate(next._id, { $set: { Islatest: true } });
-      }
-    }
-
-    res.json({ message: "File deleted successfully" });
-  } catch (err) {
-    console.log(err);
     res.status(500).json({ message: err.message });
   }
 });

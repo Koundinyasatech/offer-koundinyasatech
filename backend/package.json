@@ -8,9 +8,12 @@
   "main": "index.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "start": "node login.js"
+    "start": "node login.js",
+    "audit:storage": "node scripts/audit-storage.js",
+    "migrate:files": "node scripts/migrate-files-to-r2.js"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1164.0",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",

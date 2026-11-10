@@ -24,3 +24,9 @@ Thumbs.db
 # Temporary files
 tmp/
 temp/
+
+# Local migration backups (contain employee documents — never commit)
+backups/
+
+# Old local upload folder (files now live in R2)
+uploads/

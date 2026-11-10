@@ -1,5 +1,5 @@
 const mongoose = require("mongoose");
- 
+
 const UserSchema = new mongoose.Schema({
   Id:       Number,
   UserName: String,
@@ -9,5 +9,8 @@ const UserSchema = new mongoose.Schema({
 }, {
   collection: "Users"
 });
- 
+
+// Looked up on login and on every authenticated admin request
+UserSchema.index({ Userid: 1 });
+
 module.exports = mongoose.model('Users', UserSchema, 'offer')

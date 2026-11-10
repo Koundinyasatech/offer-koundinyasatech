@@ -21,6 +21,10 @@ const EmployeeSchema = new mongoose.Schema({
 }, {
     collection: "EmployeeData"
 });
+
+// Looked up on every authenticated request (authenticate()) and by login, add, update and file routes
+EmployeeSchema.index({ Employeeid: 1 });
+
 const EmployeeData = mongoose.model("EmployeeData", EmployeeSchema);
 
 module.exports = EmployeeData;
