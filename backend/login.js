@@ -259,8 +259,28 @@ app.get("/api/auth/me", (req, res) => {
 app.get("/api/Designation", async (req, res) => {
   try {
     console.log("Designation API Called");
-    const data = await Designation.find({});
+    const data = await Designation.find({}).lean();
     res.json(data);
+  } catch (err) {
+    console.log("ERROR:", err);
+    res.status(500).json({ message: err.message });
+  }
+});
+
+/* Add a custom designation — saved to the Designation collection so it shows in the list for everyone */
+app.post("/api/Designation", requireAdmin, async (req, res) => {
+  try {
+    const role = String(req.body?.Role || req.body?.role || "").trim().toUpperCase();
+    if (!role) return res.status(400).json({ message: "Designation is required" });
+
+    // Case-insensitive duplicate check — return the existing one instead of creating a second
+    const escaped = role.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const existing = await Designation.findOne({ Role: new RegExp(`^${escaped}$`, "i") });
+    if (existing) return res.json({ ...existing.toObject(), alreadyExists: true });
+
+    const last = await Designation.findOne({}).sort({ Id: -1 });
+    const created = await Designation.create({ Id: (last?.Id || 0) + 1, Role: role });
+    res.status(201).json(created);
   } catch (err) {
     console.log("ERROR:", err);
     res.status(500).json({ message: err.message });

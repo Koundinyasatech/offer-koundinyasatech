@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import AppInput from '../common/AppInput';
 import AppSelect from '../common/AppSelect';
 import AppButton from '../common/AppButton';

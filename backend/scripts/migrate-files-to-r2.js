@@ -22,7 +22,8 @@
  *   node scripts/migrate-files-to-r2.js --verify --deep
  *   node scripts/migrate-files-to-r2.js --purge
  *
- * Options: --limit N   --backup-dir <path>   --help
+ * Options: --limit N   --backup-dir <path>   --db <database name>   --help
+ (without --db the database named in MONGO_URI is used; the script prints which one before doing anything)
  */
 const fs = require("fs");
 const path = require("path");
@@ -53,7 +54,7 @@ const writeAtomic = (file, buf) => {
 };
 
 const parseArgs = (argv) => {
-  const opts = { mode: "dry-run", deep: false, limit: 0, backupDir: DEFAULT_BACKUP_DIR, help: false };
+  const opts = { mode: "dry-run", deep: false, limit: 0, backupDir: DEFAULT_BACKUP_DIR, db: undefined, help: false };
   const modes = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -64,6 +65,7 @@ const parseArgs = (argv) => {
     else if (a === "--deep") opts.deep = true;
     else if (a === "--limit") opts.limit = Number(argv[++i]);
     else if (a === "--backup-dir") opts.backupDir = path.resolve(argv[++i]);
+    else if (a === "--db") opts.db = argv[++i];
     else if (a === "--help" || a === "-h") opts.help = true;
     else throw new Error(`Unknown option: ${a}`);
   }
@@ -88,7 +90,7 @@ const listPending = (collection, limit) =>
   collection
     .aggregate([
       { $match: { Data: { $exists: true }, StorageKey: { $exists: false } } },
-      { $project: { Empid: 1, ActualfileName: 1, size: { $bsonSize: "$Data" } } },
+      { $project: { Empid: 1, ActualfileName: 1, size: { $binarySize: "$Data" } } },
       { $sort: { _id: 1 } },
       ...(limit ? [{ $limit: limit }] : []),
     ])
@@ -98,7 +100,7 @@ const listMigrated = (collection) =>
   collection
     .aggregate([
       { $match: { StorageKey: { $exists: true } } },
-      { $project: { Empid: 1, StorageKey: 1, Size: 1, Sha256: 1, inlineSize: { $bsonSize: "$Data" } } },
+      { $project: { Empid: 1, StorageKey: 1, Size: 1, Sha256: 1, inlineSize: { $binarySize: "$Data" } } },
       { $sort: { _id: 1 } },
     ])
     .toArray();
@@ -353,8 +355,10 @@ if (require.main === module) {
     const client = new MongoClient(process.env.MONGO_URI, { serverSelectionTimeoutMS: 20000 });
     await client.connect();
     try {
+      const db = client.db(parseArgs(process.argv.slice(2)).db);
+      console.log(`Database: ${db.databaseName}\n`);
       const result = await run({
-        collection: client.db().collection("EmployeeFiles"),
+        collection: db.collection("EmployeeFiles"),
         storage,
         argv: process.argv.slice(2),
       });

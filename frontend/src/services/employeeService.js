@@ -26,4 +26,7 @@ export const employeeService = {
 
   getdesignation:()=>
     apiClient.get(API_ENDPOINTS.DESIGNATIONS).then((r)=>r.data),
+
+  addDesignation: (role) =>
+    apiClient.post(API_ENDPOINTS.DESIGNATIONS, { Role: role }).then((r) => r.data),
 }

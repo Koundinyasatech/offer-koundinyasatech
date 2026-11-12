@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import { useAuth } from '../../context/AuthContext';
@@ -22,6 +22,75 @@ const fadeUpStyle = `
     to   { opacity: 1; transform: scale(1)    translateY(0); }
   }
 `;
+
+
+/* ── Searchable Employee Id picker (type to filter, click to select) ── */
+const SearchableSelect = ({ value, options, onChange, fieldStyle, placeholder = 'Search Employee Id…' }) => {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [active, setActive] = useState(0);
+  const wrapRef = useRef();
+
+  useEffect(() => {
+    const onDoc = (e) => { if (wrapRef.current && !wrapRef.current.contains(e.target)) { setOpen(false); setQuery(''); } };
+    document.addEventListener('mousedown', onDoc);
+    return () => document.removeEventListener('mousedown', onDoc);
+  }, []);
+
+  const items = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return options.filter(o => o.value !== '' && (!q || o.label.toLowerCase().includes(q)));
+  }, [options, query]);
+
+  const choose = (v) => { onChange(v); setOpen(false); setQuery(''); };
+
+  const onKeyDown = (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); setActive(a => Math.min(a + 1, items.length - 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(a => Math.max(a - 1, 0)); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (open && items[active]) choose(items[active].value); }
+    else if (e.key === 'Escape') { setOpen(false); setQuery(''); }
+  };
+
+  return (
+    <div ref={wrapRef} style={{ position: 'relative' }}>
+      <input
+        value={open ? query : value}
+        placeholder={open ? placeholder : 'Select'}
+        onChange={e => { setQuery(e.target.value); setActive(0); setOpen(true); }}
+        onFocus={e => { e.target.style.borderColor = '#2196F3'; setOpen(true); }}
+        onBlur={e => (e.target.style.borderColor = 'transparent')}
+        onKeyDown={onKeyDown}
+        autoComplete="off"
+        style={fieldStyle}
+      />
+      {value && !open && (
+        <span onMouseDown={e => { e.preventDefault(); choose(''); }} title="Clear"
+          style={{ position: 'absolute', right: 12, top: '50%', transform: 'translateY(-50%)', cursor: 'pointer', color: '#8FA3B1', fontSize: 14 }}>✕</span>
+      )}
+      {open && (
+        <div style={{
+          position: 'absolute', top: '100%', left: 0, right: 0, zIndex: 50, marginTop: 4,
+          background: '#fff', border: '1px solid #BBDEFB', borderRadius: 10,
+          maxHeight: 220, overflowY: 'auto', boxShadow: '0 6px 18px rgba(0,0,0,0.15)',
+        }}>
+          {items.length === 0
+            ? <div style={{ padding: '10px 14px', fontSize: 14, color: '#8FA3B1' }}>No matching employee</div>
+            : items.map((o, i) => (
+              <div key={o.value}
+                onMouseDown={e => { e.preventDefault(); choose(o.value); }}
+                onMouseEnter={() => setActive(i)}
+                style={{
+                  padding: '9px 14px', fontSize: 15, cursor: 'pointer', color: '#1A1A2E',
+                  background: o.value === value ? '#BBDEFB' : i === active ? '#EEF3F8' : '#fff',
+                }}>
+                {o.label}
+              </div>
+            ))}
+        </div>
+      )}
+    </div>
+  );
+};
 
 /* ── Small spinner ── */
 const Spinner = ({ size = 16, color = '#2196F3' }) => (
@@ -373,10 +442,10 @@ export default function AdminDashboardPage() {
     setShowFileModal(true);
   };
 
-  const empOptions = [
-    { label: 'Select', value: '' },
-    ...employees.map(e => ({ label: String(e.empId), value: String(e.empId) })),
-  ];
+  const empOptions = useMemo(
+    () => [{ label: 'Select', value: '' }, ...employees.map(e => ({ label: String(e.empId), value: String(e.empId) }))],
+    [employees]
+  );
 
   /* ── Styles ── */
   const pagePad = isMobile ? '14px 12px 80px' : isTablet ? '18px 16px 80px' : '24px 24px 80px';
@@ -457,7 +526,7 @@ export default function AdminDashboardPage() {
         </div>
 
         {/* ── Upload Form Card ── */}
-        <div style={{ ...card, animation: 'kts-fadeUp 0.45s ease 0.07s both' }}>
+        <div style={{ ...card, position: 'relative', zIndex: 20, animation: 'kts-fadeUp 0.45s ease 0.07s both' }}>
           <form onSubmit={handleSubmit} noValidate>
             <div style={{
               display: 'grid',
@@ -467,12 +536,8 @@ export default function AdminDashboardPage() {
               {/* Employee ID */}
               <div>
                 <label style={labelStyle}>Employee Id</label>
-                <select value={empId} onChange={e => handleEmpSelect(e.target.value)}
-                  style={{ ...fieldStyle, cursor: 'pointer' }}
-                  onFocus={e => (e.target.style.borderColor = '#2196F3')}
-                  onBlur={e => (e.target.style.borderColor = 'transparent')}>
-                  {empOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-                </select>
+                <SearchableSelect value={empId} options={empOptions} onChange={handleEmpSelect}
+                  fieldStyle={{ ...fieldStyle, cursor: 'text' }} />
               </div>
 
               {/* Name */}

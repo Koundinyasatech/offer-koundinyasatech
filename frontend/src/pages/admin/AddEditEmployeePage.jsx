@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
-import { useNavigate, useLocation, useParams } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import { useAuth } from '../../context/AuthContext';
 import { useEmployees } from '../../hooks/useEmployees';
@@ -30,12 +30,11 @@ const BRANCH_OPTIONS = [
 ];
 
 export default function AddEditEmployeePage({ mode = 'add' }) {
-  const { logout, user } = useAuth();
+  const { logout } = useAuth();
   const navigate  = useNavigate();
   const location  = useLocation();
-  const { id }    = useParams();
   const { employees, loading: listLoading, fetchEmployees } = useEmployees();
-  const { designations, loading: desigLoading } = useDesignations();
+  const { designations, loading: desigLoading, addDesignation } = useDesignations();
 
   const isEdit   = mode === 'edit';
   const existing = location.state?.employee || null;
@@ -54,17 +53,13 @@ export default function AddEditEmployeePage({ mode = 'add' }) {
   const [loading,    setLoading]    = useState(false);
   const [genLoading, setGenLoading] = useState(false);
   const [file,       setFile]       = useState(null);
-  const [submitting, setSubmitting] = useState(false);
   const fileRef = useRef();
 
   /* ── Custom designation state ── */
   const [customDesig,     setCustomDesig]     = useState('');
-  const [extraDesigs,     setExtraDesigs]     = useState([]);
+  const [savingDesig,     setSavingDesig]     = useState(false);
   const [showCustomInput, setShowCustomInput] = useState(false);
 
-  /* File modal state */
-  const [selectedEmp,   setSelectedEmp]   = useState(null);
-  const [showFileModal, setShowFileModal] = useState(false);
 
   /* Populate form on edit */
   useEffect(() => {
@@ -99,19 +94,12 @@ export default function AddEditEmployeePage({ mode = 'add' }) {
     set('ctc', cleaned);
   };
 
-  const handleAddCustomDesig = () => {
+  const handleAddCustomDesig = async () => {
     const trimmed = customDesig.trim().toUpperCase();
     if (!trimmed) { toast.error('Please enter a designation'); return; }
 
-    const getLabel = (d) => {
-      if (typeof d === 'string') return d;
-      return String(d?.name || d?.Designation || d?.label || d?.value || '');
-    };
-    const allDesigs = [
-      ...designations.map(d => getLabel(d).toUpperCase()),
-      ...extraDesigs.map(d => d.toUpperCase()),
-    ];
-    if (allDesigs.includes(trimmed)) {
+    // Already in the list → just select it
+    if (designations.some(d => String(d.value || '').toUpperCase() === trimmed)) {
       toast.warning('Designation already exists — selecting it');
       set('designation', trimmed);
       setCustomDesig('');
@@ -119,11 +107,18 @@ export default function AddEditEmployeePage({ mode = 'add' }) {
       return;
     }
 
-    setExtraDesigs(prev => [...prev, trimmed]);
-    set('designation', trimmed);
-    setCustomDesig('');
-    setShowCustomInput(false);
-    toast.success(`"${trimmed}" added and selected`);
+    setSavingDesig(true);
+    try {
+      const saved = await addDesignation(trimmed); // saved in DB + list reloaded
+      set('designation', saved?.Role || trimmed);
+      setCustomDesig('');
+      setShowCustomInput(false);
+      toast.success(`"${saved?.Role || trimmed}" added and selected`);
+    } catch (err) {
+      toast.error(err?.response?.data?.message || 'Failed to save designation');
+    } finally {
+      setSavingDesig(false);
+    }
   };
 
   const handleGenerate = async () => {
@@ -149,7 +144,7 @@ export default function AddEditEmployeePage({ mode = 'add' }) {
       if (!file) { toast.error('Please choose a PDF file'); return; }
       if (file.type !== 'application/pdf') { toast.error('Only PDF files allowed'); return; }
     }
-    setLoading(true); setSubmitting(true);
+    setLoading(true);
     try {
       // ✅ Include branch + ctc in payload (empty CTC is sent as null so it can be cleared)
       const payload = { ...form, status: form.isActive ? 'Active' : 'Inactive' };
@@ -174,17 +169,12 @@ export default function AddEditEmployeePage({ mode = 'add' }) {
       navigate('/admin/dashboard');
     } catch (err) {
       toast.error(err?.response?.data?.message || 'Operation failed');
-    } finally { setLoading(false); setSubmitting(false); }
+    } finally { setLoading(false); }
   };
 
   const handleLogout        = () => { logout(); navigate('/login', { replace: true }); };
   const handleEditFromTable = (emp) => navigate(`/admin/employee/edit/${emp.empId}`, { state: { employee: emp } });
-  const handleViewFiles     = (emp) => { setSelectedEmp(emp); setShowFileModal(true); };
 
-  const allDesignationOptions = [
-    ...designations,
-    ...extraDesigs.map(d => ({ name: d, Designation: d, _isCustom: true })),
-  ];
 
   const pagePad = isMobile ? '14px 12px 80px' : isTablet ? '18px 16px 80px' : '24px 24px 80px';
 
@@ -317,6 +307,7 @@ export default function AddEditEmployeePage({ mode = 'add' }) {
                     <button
                       type="button"
                       onClick={handleAddCustomDesig}
+                      disabled={savingDesig}
                       style={{
                         background: 'linear-gradient(135deg, #43A047, #2E7D32)',
                         color: '#fff', border: 'none', borderRadius: '8px',
@@ -324,43 +315,15 @@ export default function AddEditEmployeePage({ mode = 'add' }) {
                         cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0,
                       }}
                     >
-                      Add
+                      {savingDesig ? 'Saving…' : 'Add'}
                     </button>
                   </div>
                 )}
 
-                {extraDesigs.length > 0 && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', marginBottom: '8px' }}>
-                    {extraDesigs.map(d => (
-                      <span key={d} style={{
-                        background: form.designation === d ? '#2196F3' : '#EEF3F8',
-                        color:      form.designation === d ? '#fff'    : '#1565C0',
-                        fontSize: '11px', fontWeight: '600',
-                        padding: '3px 10px', borderRadius: '99px',
-                        cursor: 'pointer', border: '1px solid #BBDEFB',
-                        display: 'flex', alignItems: 'center', gap: '4px',
-                      }}
-                        onClick={() => set('designation', d)}
-                        title="Click to select"
-                      >
-                        {d}
-                        <span
-                          onClick={e => {
-                            e.stopPropagation();
-                            setExtraDesigs(prev => prev.filter(x => x !== d));
-                            if (form.designation === d) set('designation', '');
-                          }}
-                          style={{ cursor: 'pointer', opacity: 0.7, fontSize: '12px' }}
-                          title="Remove"
-                        >✕</span>
-                      </span>
-                    ))}
-                  </div>
-                )}
                 <AppSelect
                   value={form.designation}
                   onChange={e => set('designation', e.target.value)}
-                  options={allDesignationOptions}
+                  options={designations}
                   disabled={desigLoading}
                 />
               </div>
@@ -507,7 +470,6 @@ export default function AddEditEmployeePage({ mode = 'add' }) {
               employees={employees}
               loading={listLoading}
               onEdit={handleEditFromTable}
-              onViewFiles={handleViewFiles}
             />
           </div>
         </div>

@@ -4,7 +4,8 @@
  * Never prints MONGO_URI.
  *
  *   cd backend
- *   node scripts/audit-storage.js            (or: npm run audit:storage)
+ *   node scripts/audit-storage.js                 (or: npm run audit:storage)
+ *   node scripts/audit-storage.js --db test       audit a specific database instead of the one in MONGO_URI
  *
  * Run it before the migration and again after the purge to compare.
  */
@@ -20,9 +21,32 @@ const LIMIT_BYTES = 512 * 1024 * 1024;
 
   const client = new MongoClient(process.env.MONGO_URI, { serverSelectionTimeoutMS: 20000 });
   await client.connect();
-  const db = client.db();
+  const dbArg = process.argv.indexOf("--db");
+  const db = client.db(dbArg > -1 ? process.argv[dbArg + 1] : undefined);
 
-  console.log(`Database: ${db.databaseName}`);
+  // The 512 MB quota is shared by EVERY database on the cluster, so list them all first
+  console.log("=== All databases on this cluster (the quota is shared across them) ===");
+  try {
+    const { databases } = await client.db().admin().listDatabases();
+    let sum = 0;
+    for (const d of databases) {
+      if (["admin", "local", "config"].includes(d.name)) continue;
+      try {
+        const s = await client.db(d.name).command({ dbStats: 1, scale: 1 });
+        const counted = (s.dataSize || 0) + (s.indexSize || 0);
+        sum += counted;
+        console.log(`${d.name.padEnd(26)} ${mb(counted).padEnd(11)} collections=${s.collections}${d.name === db.databaseName ? "   <-- audited in detail below" : ""}`);
+      } catch (e) {
+        console.log(`${d.name.padEnd(26)} (stats unavailable: ${e.message})`);
+      }
+    }
+    console.log(`${"TOTAL".padEnd(26)} ${mb(sum).padEnd(11)} = ${((sum / LIMIT_BYTES) * 100).toFixed(1)}% of 512 MB  (Atlas shows this figure on the cluster card)`);
+  } catch (e) {
+    console.log(`Could not list databases (${e.message}). Use Atlas -> Browse collections to see them.`);
+  }
+  console.log();
+
+  console.log(`Database audited: ${db.databaseName}   (the running app uses the database named in ITS MONGO_URI)`);
   const st = await db.command({ dbStats: 1, scale: 1 });
   const used = (st.dataSize || 0) + (st.indexSize || 0);
   console.log("\n=== Database totals (Atlas counts dataSize + indexSize against the 512 MB limit) ===");
