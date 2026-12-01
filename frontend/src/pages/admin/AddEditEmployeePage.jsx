@@ -54,6 +54,7 @@ export default function AddEditEmployeePage({ mode = 'add' }) {
   const [genLoading, setGenLoading] = useState(false);
   const [file,       setFile]       = useState(null);
   const fileRef = useRef();
+  const submittingRef = useRef(false); // blocks double-clicks / Enter-spam sending two requests
 
   /* ── Custom designation state ── */
   const [customDesig,     setCustomDesig]     = useState('');
@@ -144,6 +145,8 @@ export default function AddEditEmployeePage({ mode = 'add' }) {
       if (!file) { toast.error('Please choose a PDF file'); return; }
       if (file.type !== 'application/pdf') { toast.error('Only PDF files allowed'); return; }
     }
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setLoading(true);
     try {
       // ✅ Include branch + ctc in payload (empty CTC is sent as null so it can be cleared)
@@ -169,7 +172,7 @@ export default function AddEditEmployeePage({ mode = 'add' }) {
       navigate('/admin/dashboard');
     } catch (err) {
       toast.error(err?.response?.data?.message || 'Operation failed');
-    } finally { setLoading(false); }
+    } finally { submittingRef.current = false; setLoading(false); }
   };
 
   const handleLogout        = () => { logout(); navigate('/login', { replace: true }); };

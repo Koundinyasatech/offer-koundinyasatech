@@ -427,7 +427,7 @@ app.post("/api/employees/add", requireAdmin, async (req, res) => {
       return res.status(400).json({ message: "CTC must be a non-negative number" });
     }
 
-    const existing = await EmployeeData.findOne({ Employeeid: Number(empId) });
+    const existing = await EmployeeData.exists({ Employeeid: Number(empId) });
     if (existing) {
       return res.status(409).json({ message: "Employee ID already exists" });
     }
@@ -452,6 +452,8 @@ app.post("/api/employees/add", requireAdmin, async (req, res) => {
     console.log("✅ Employee saved with branch:", branch);
     res.status(200).json({ message: "Employee Saved Successfully" });
   } catch (err) {
+    // Two requests with the same ID at once: the unique index lets only one through
+    if (err.code === 11000) return res.status(409).json({ message: "Employee ID already exists" });
     console.log("❌ Error:", err);
     res.status(500).json({ message: err.message });
   }
